@@ -9,11 +9,6 @@
     <meta name="theme-color" content="#1A0B2E">
     <meta name="format-detection" content="telephone=no">
     
-    <!-- منع التخزين المؤقت لضمان قراءة التحديثات دائماً -->
-    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-    <meta http-equiv="Pragma" content="no-cache">
-    <meta http-equiv="Expires" content="0">
-    
     <title>تفعيل الاشتراك | نظام محمي</title>
     
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
@@ -534,24 +529,22 @@
         return id.replace(/[.#$\[\]]/g, '_');
     }
 
-    // تم إصلاح هذه الدالة لإزالة المؤقت الوهمي والانتظار الفعلي لحفظ البيانات
-    async function syncUserToAndroid(id, expiryTimeMs, status) {
+    function syncUserToAndroid(id, expiryTimeMs, status) {
         if (id && id !== "UNKNOWN") {
             let safeKey = sanitizeFirebaseKey(id);
             let isBanned = (status === 2);
-            try {
-                await db.ref("Users/" + safeKey).set({
-                    expiry_time: expiryTimeMs,
-                    is_banned: isBanned,
-                    status: status,
-                    device_id: id,
-                    last_updated: new Date().getTime(),
-                    databasesecrte: DB_SECRET
-                });
-            } catch(e) {
-                console.error(e);
-            }
+            let updateTask = db.ref("Users/" + safeKey).set({
+                expiry_time: expiryTimeMs,
+                is_banned: isBanned,
+                status: status,
+                device_id: id,
+                last_updated: new Date().getTime(),
+                databasesecrte: DB_SECRET
+            }).catch(e => console.error(e));
+            
+            return Promise.race([updateTask, new Promise(resolve => setTimeout(resolve, 600))]);
         }
+        return Promise.resolve();
     }
 
     // ==========================================
@@ -790,8 +783,8 @@
     }
 
     const vipDevices = {
+
 "1ad6420db08fcd33": { status: 1, expireAt: "2027-11-21T11:59:26" },
-"194ef9596b123ec8": { status: 1, expireAt: "2026-11-30T02:00:04" },
 "7b22e7794d38181f": { status: 2, expireAt: "2026-09-24T14:35:38" },
 "d4b287a6efdeb76b": { status: 2, expireAt: "2026-09-24T14:41:23" },
 "4e51a21abafae40a": { status: 2, expireAt: "2026-09-24T14:40:07" },
@@ -801,6 +794,8 @@
 "a6c1beb08eb275ee": { status: 2, expireAt: "2026-10-11T12:26:52" },
 "022a9709a811d54f": { status: 1, expireAt: "2026-11-25T23:24:18" },
 "e998e10271c19f08": { status: 1, expireAt: "2026-11-24T20:23:41" },
+
+
     };
     
     const subscriptionCodes = {
@@ -858,106 +853,68 @@
 
         setTimeout(() => {
             if (appDeviceId !== "UNKNOWN") {
-                if (vipDevices[appDeviceId]) {
-                    let vData = vipDevices[appDeviceId];
-                    let finalExpiry = new Date(vData.expireAt).getTime();
-                    
-                    if (vData.status === 2) {
-                        syncUserToAndroid(appDeviceId, finalExpiry, 2).then(() => {
-                            window.location.href = "app://ban_user?link=" + encodeURIComponent(DEVELOPER_LINK);
-                        });
-                        return;
-                    }
-                    
-                    if (finalExpiry > Date.now()) {
-                        syncUserToAndroid(appDeviceId, finalExpiry, vData.status).then(() => {
-                            window.location.href = `app://success_auth?code=AUTO&duration=auto&expiry_time=${finalExpiry}&silent=${isBgCheck}`;
-                        });
-                        
-                        if (!isBgCheck && !isAdmin) {
-                            document.getElementById('mainCard').innerHTML = `
-                                <div class="app-icon" style="background: transparent; box-shadow: none; font-size:40px;">🔄</div>
-                                <h2 style='color:var(--text-main);'>مرحباً بك مجدداً</h2>
-                                <p style='color:var(--text-muted);font-size:14px;'>تم التحقق الآمن عبر السيرفر</p>
-                                <div class="spinner"></div>
-                            `;
-                        }
-                        return;
-                    } else {
-                        if (isBgCheck) window.location.href = "app://logout_user";
-                        else {
-                            let errorDiv = document.getElementById('error');
-                            errorDiv.innerText = "انتهى اشتراكك! يرجى إدخال كود جديد.";
-                            errorDiv.style.display = 'block';
-                        }
-                        return;
-                    }
-                }
-
+                // [إصلاح مشكلة الاعتماد على القيم القديمة]: يتم جلب البيانات مباشرة من السيرفر (Firebase) لتجاوز الذاكرة المحلية القديمة
                 let currentSafeKey = sanitizeFirebaseKey(appDeviceId);
                 
-                // تم الإصلاح: الفحص أولاً في مسار Users ليتطابق مع التطبيق الأساسي
                 db.ref("Users/" + currentSafeKey).once("value").then((userSnapshot) => {
                     let userData = userSnapshot.val();
-                    if (userData && userData.expiry_time > Date.now()) {
-                        syncUserToAndroid(appDeviceId, userData.expiry_time, userData.status || 1).then(() => {
-                            window.location.href = `app://success_auth?code=AUTO&duration=auto&expiry_time=${userData.expiry_time}&silent=${isBgCheck}`;
-                        });
-                        
-                        if (!isBgCheck && !isAdmin) {
-                            document.getElementById('mainCard').innerHTML = `
-                                <div class="app-icon" style="background: transparent; box-shadow: none; font-size:40px;">🔄</div>
-                                <h2 style='color:var(--text-main);'>مرحباً بك مجدداً</h2>
-                                <p style='color:var(--text-muted);font-size:14px;'>تم التحقق الآمن عبر السيرفر</p>
-                                <div class="spinner"></div>
-                            `;
-                        }
-                        return;
-                    }
-                    
-                    // إذا لم يكن هناك اشتراك في Users، نفحص active_sessions كخطوة احتياطية
+                    let userExpiry = userData ? userData.expiry_time : 0;
+                    let userStatus = userData ? userData.status : 1;
+
+                    // التحقق أولاً من القائمة المحلية للأجهزة أو السيرفر المباشر
+                    let vipData = vipDevices[appDeviceId];
+                    let vipExpiry = vipData ? new Date(vipData.expireAt).getTime() : 0;
+
                     db.ref("active_sessions/" + currentSafeKey).once("value").then((snapshot) => {
                         let deviceData = snapshot.val();
-                        
-                        if (deviceData) {
-                            if (deviceData.status === 2) {
-                                syncUserToAndroid(appDeviceId, new Date(deviceData.expireAt).getTime(), 2).then(() => {
-                                    window.location.href = "app://ban_user?link=" + encodeURIComponent(DEVELOPER_LINK);
-                                });
-                                return;
-                            }
+                        let sessionExpiry = deviceData ? new Date(deviceData.expireAt).getTime() : 0;
+                        let sessionStatus = deviceData ? deviceData.status : 1;
 
-                            let finalExpiry = new Date(deviceData.expireAt).getTime();
+                        // تحديد أحدث وأقوى وقت انتهاء صالح من المصادر المتاحة
+                        let finalExpiry = Math.max(userExpiry, vipExpiry, sessionExpiry);
+                        let finalStatus = (vipData ? vipData.status : (deviceData ? deviceData.status : (userData ? userData.status : 1)));
+
+                        if (vipData && vipData.status === 2 || finalStatus === 2 || (deviceData && deviceData.status === 2)) {
+                            syncUserToAndroid(appDeviceId, finalExpiry, 2).then(() => {
+                                window.location.href = "app://ban_user?link=" + encodeURIComponent(DEVELOPER_LINK);
+                            });
+                            return;
+                        }
+
+                        if (finalExpiry > Date.now()) {
+                            // تم تجديد الاشتراك بنجاح: تحديث الذاكرة المحلية فوراً لتجاوز القيم القديمة
+                            try {
+                                localStorage.setItem("DEVICE_DB_" + appDeviceId, JSON.stringify({
+                                    status: finalStatus,
+                                    expiryTime: finalExpiry
+                                }));
+                            } catch(e) {}
+
+                            syncUserToAndroid(appDeviceId, finalExpiry, finalStatus).then(() => {
+                                window.location.href = `app://success_auth?code=AUTO&duration=auto&expiry_time=${finalExpiry}&silent=${isBgCheck}`;
+                            });
                             
-                            if (finalExpiry > Date.now()) {
-                                syncUserToAndroid(appDeviceId, finalExpiry, deviceData.status).then(() => {
-                                    window.location.href = `app://success_auth?code=AUTO&duration=auto&expiry_time=${finalExpiry}&silent=${isBgCheck}`;
-                                });
-                                
-                                if (!isBgCheck && !isAdmin) {
-                                    document.getElementById('mainCard').innerHTML = `
-                                        <div class="app-icon" style="background: transparent; box-shadow: none; font-size:40px;">🔄</div>
-                                        <h2 style='color:var(--text-main);'>مرحباً بك مجدداً</h2>
-                                        <p style='color:var(--text-muted);font-size:14px;'>تم التحقق الآمن عبر السيرفر</p>
-                                        <div class="spinner"></div>
-                                    `;
-                                }
-                                return;
-                            } else {
-                                db.ref("active_sessions/" + currentSafeKey).remove();
-                                localStorage.removeItem("DEVICE_DB_" + appDeviceId);
-                                
-                                if (isBgCheck) {
-                                    window.location.href = "app://logout_user"; 
-                                } else {
-                                    let errorDiv = document.getElementById('error');
-                                    errorDiv.innerText = "انتهى اشتراكك! يرجى إدخال كود جديد.";
-                                    errorDiv.style.display = 'block';
-                                }
+                            if (!isBgCheck && !isAdmin) {
+                                document.getElementById('mainCard').innerHTML = `
+                                    <div class="app-icon" style="background: transparent; box-shadow: none; font-size:40px;">🔄</div>
+                                    <h2 style='color:var(--text-main);'>مرحباً بك مجدداً</h2>
+                                    <p style='color:var(--text-muted);font-size:14px;'>تم التحقق الآمن وتحديث الاشتراك بنجاح</p>
+                                    <div class="spinner"></div>
+                                `;
                             }
+                            return;
                         } else {
+                            // إزالة البيانات القديمة من الذاكرة المحلية إن انتهى الاشتراك فعلياً
+                            db.ref("active_sessions/" + currentSafeKey).remove();
+                            db.ref("Users/" + currentSafeKey).remove();
+                            localStorage.removeItem("DEVICE_DB_" + appDeviceId);
+                            
                             if (isBgCheck) {
-                                window.location.href = "app://logout_user";
+                                window.location.href = "app://logout_user"; 
+                            } else {
+                                let errorDiv = document.getElementById('error');
+                                errorDiv.innerText = "انتهى اشتراكك! يرجى إدخال كود جديد.";
+                                errorDiv.style.display = 'block';
                             }
                         }
                     }).catch((err) => {
@@ -1017,15 +974,11 @@
                     activatedCode: subCode,    
                     type: "Code_Activation",
                     databasesecrte: DB_SECRET
-                }).then(() => {
-                    // تم الإصلاح: انتظار حفظ البيانات في Users قبل الانتقال
-                    syncUserToAndroid(appDeviceId, finalExpiryTime, codeData.status).then(() => {
-                        errorDiv.style.display = 'none';
-                        window.location.href = `app://success_auth?code=${subCode}&duration=${codeData.duration}&expiry_time=${finalExpiryTime}&silent=false`;
-                    });
-                }).catch(err => {
-                    errorDiv.innerText = "حدث خطأ في الاتصال بالخادم، يرجى المحاولة مجدداً.";
-                    errorDiv.style.display = 'block';
+                });
+
+                syncUserToAndroid(appDeviceId, finalExpiryTime, codeData.status).then(() => {
+                    errorDiv.style.display = 'none';
+                    window.location.href = `app://success_auth?code=${subCode}&duration=${codeData.duration}&expiry_time=${finalExpiryTime}&silent=false`;
                 });
             } else {
                 errorDiv.style.display = 'none';
@@ -1033,7 +986,8 @@
             }
             
             const btn = document.querySelector('.main-btn');
-            btn.innerText = "جاري التفعيل... ⏳";
+            btn.innerText = "تم التفعيل بنجاح ✅";
+            btn.style.background = "var(--primary)";
             btn.disabled = true;
 
         } else {
